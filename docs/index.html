@@ -5,31 +5,64 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>中国象棋 NNUE v43 · 在线对弈</title>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: "PingFang SC","Microsoft YaHei",sans-serif; background: linear-gradient(160deg,#1a120b,#2b1d12 55%,#1a120b); color:#f3e5cf; min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:16px 10px 28px; }
-  h1 { font-size:22px; letter-spacing:2px; margin:4px 0 2px; }
-  .sub { font-size:12.5px; color:#c9a86a; margin-bottom:12px; text-align:center; line-height:1.6; }
-  .sub a { color:#e8c884; }
-  #status { font-size:15px; min-height:24px; margin-bottom:8px; font-weight:600; }
-  #board-wrap { position:relative; width:min(94vw,540px); aspect-ratio: 9/10; background:linear-gradient(145deg,#e8c184,#deb06f); border-radius:10px; box-shadow:0 14px 44px rgba(0,0,0,.55), inset 0 0 0 3px #8a5a24; padding:4.5%; }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body { font-family: "PingFang SC","Microsoft YaHei",sans-serif; color:#f3e5cf; min-height:100vh;
+    display:flex; flex-direction:column; align-items:center; padding:20px 10px 32px;
+    background:
+      radial-gradient(900px 480px at 85% -10%, rgba(217,119,6,.22), transparent 60%),
+      radial-gradient(800px 560px at -10% 15%, rgba(185,28,28,.16), transparent 60%),
+      linear-gradient(165deg,#17100a,#2b1d12 52%,#140d07);
+    background-attachment: fixed; }
+  h1 { font-size:26px; letter-spacing:4px; margin:2px 0 4px; font-family:"STKaiti","KaiTi",serif;
+    background:linear-gradient(92deg,#fff7e6,#e8c884 60%,#c9a86a); -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; }
+  .sub { font-size:12.5px; color:#c9a86a; margin-bottom:14px; text-align:center; line-height:1.7; }
+  .sub a { color:#e8c884; text-decoration:none; border-bottom:1px dotted #e8c884; }
+  #status { font-size:15px; min-height:36px; margin-bottom:12px; font-weight:600; padding:7px 20px;
+    border-radius:999px; background:rgba(58,39,22,.75); border:1px solid rgba(201,168,106,.35);
+    box-shadow:0 6px 18px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.06); backdrop-filter:blur(6px); }
+  #board-wrap { position:relative; width:min(94vw,560px); aspect-ratio: 9/10; border-radius:14px; padding:4.8%;
+    background:
+      repeating-linear-gradient(93deg, rgba(122,72,20,.06) 0 3px, transparent 3px 9px),
+      linear-gradient(145deg,#f0cd8e,#e2b26e 45%,#d9a95c);
+    box-shadow:0 24px 60px rgba(0,0,0,.65), 0 4px 14px rgba(0,0,0,.5),
+      inset 0 0 0 3px #8a5a24, inset 0 0 0 6px rgba(255,240,200,.35), inset 0 2px 10px rgba(255,255,255,.35); }
   #board { position:relative; width:100%; height:100%; }
-  #board svg { position:absolute; inset:0; width:100%; height:100%; }
-  .piece { position:absolute; width:10.2%; aspect-ratio:1; transform:translate(-50%,-50%); border-radius:50%;
-    background:radial-gradient(circle at 35% 30%,#fff6e0,#f0d49a 70%,#dfba76);
-    border:2px solid #8a5a24; box-shadow:0 3px 6px rgba(0,0,0,.4), inset 0 0 0 2px rgba(138,90,36,.35);
+  #board svg { position:absolute; inset:0; width:100%; height:100%; filter:drop-shadow(0 1px 0 rgba(255,240,200,.4)); }
+  .piece { position:absolute; width:10.4%; aspect-ratio:1; transform:translate(-50%,-50%); border-radius:50%;
+    background:radial-gradient(circle at 34% 28%,#fffaf0,#f6ddab 55%,#eac987 82%,#d9ae62);
+    border:2px solid #8a5a24;
+    box-shadow:0 4px 8px rgba(60,35,5,.45), inset 0 -3px 6px rgba(138,90,36,.35), inset 0 2px 3px rgba(255,255,255,.8), inset 0 0 0 2.5px rgba(138,90,36,.28);
     display:flex; align-items:center; justify-content:center; font-weight:700; cursor:pointer; user-select:none; z-index:2;
-    font-size:clamp(17px,5.2vw,30px); font-family:"STKaiti","KaiTi","PingFang SC",serif; }
-  .piece.red { color:#b91c1c; } .piece.black { color:#1f2937; }
-  .piece.sel { outline:3px solid #2563eb; outline-offset:1px; z-index:3; }
-  .piece.last { outline:3px solid rgba(22,163,74,.75); outline-offset:1px; }
-  .dot { position:absolute; width:3.4%; aspect-ratio:1; transform:translate(-50%,-50%); border-radius:50%; background:rgba(37,99,235,.75); z-index:1; pointer-events:none; }
-  .dot.cap { width:10.6%; background:transparent; border:3px solid rgba(220,38,38,.8); }
-  .controls { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; margin-top:14px; max-width:560px; }
-  button, select { font-size:14px; padding:8px 16px; border-radius:8px; border:1px solid #8a5a24; background:#3a2716; color:#f3e5cf; cursor:pointer; }
-  button:hover:not(:disabled), select:hover { background:#4d341d; }
+    font-size:clamp(17px,5.4vw,32px); font-family:"STKaiti","KaiTi","PingFang SC",serif;
+    transition:transform .16s ease, box-shadow .16s ease, outline-color .16s ease; }
+  .piece:hover { transform:translate(-50%,-54%) scale(1.04); }
+  .piece.red { color:#b91c1c; text-shadow:0 1px 0 rgba(255,255,255,.55); }
+  .piece.black { color:#1c2430; text-shadow:0 1px 0 rgba(255,255,255,.5); }
+  .piece.sel { outline:3px solid #2563eb; outline-offset:2px; z-index:3; transform:translate(-50%,-56%) scale(1.08);
+    box-shadow:0 10px 18px rgba(37,99,235,.4), inset 0 -3px 6px rgba(138,90,36,.35), inset 0 2px 3px rgba(255,255,255,.8); }
+  .piece.last { outline:3px solid rgba(22,163,74,.8); outline-offset:2px; }
+  .dot { position:absolute; width:3.6%; aspect-ratio:1; transform:translate(-50%,-50%); border-radius:50%;
+    background:radial-gradient(circle at 40% 35%, rgba(147,197,253,.95), rgba(37,99,235,.85));
+    box-shadow:0 2px 6px rgba(37,99,235,.5); z-index:1; pointer-events:none; animation:pulse 1.4s ease-in-out infinite; }
+  .dot.cap { width:11%; background:transparent; border:3.5px solid rgba(220,38,38,.85);
+    box-shadow:0 0 0 3px rgba(220,38,38,.18); animation:pulseCap 1.4s ease-in-out infinite; }
+  @keyframes pulse { 0%,100%{transform:translate(-50%,-50%) scale(1)} 50%{transform:translate(-50%,-50%) scale(1.22)} }
+  @keyframes pulseCap { 0%,100%{transform:translate(-50%,-50%) scale(1)} 50%{transform:translate(-50%,-50%) scale(1.07)} }
+  .controls { display:flex; flex-wrap:wrap; gap:9px; justify-content:center; align-items:center; margin-top:16px;
+    max-width:580px; padding:12px 14px; border-radius:14px; background:rgba(43,29,18,.72);
+    border:1px solid rgba(201,168,106,.28); box-shadow:0 12px 30px rgba(0,0,0,.4); backdrop-filter:blur(8px); }
+  .controls label { font-size:13px; color:#c9a86a; display:flex; align-items:center; gap:7px; }
+  button, select { font-size:14px; padding:9px 18px; border-radius:10px; border:1px solid #8a5a24;
+    background:linear-gradient(180deg,#4d341d,#3a2716); color:#f3e5cf; cursor:pointer;
+    box-shadow:0 3px 8px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.08); transition:all .15s ease; }
+  button:hover:not(:disabled), select:hover { background:linear-gradient(180deg,#5d4023,#46301b); transform:translateY(-1px); }
+  button:active:not(:disabled) { transform:translateY(1px); }
   button:disabled { opacity:.45; cursor:not-allowed; }
-  #info { margin-top:10px; font-size:12px; color:#b99c6e; font-family:ui-monospace,monospace; min-height:16px; text-align:center; max-width:94vw; word-break:break-all; }
-  #moves { margin-top:6px; font-size:12.5px; color:#d8c096; max-width:560px; text-align:center; line-height:1.7; }
+  #info { margin-top:12px; font-size:12px; color:#b99c6e; font-family:ui-monospace,monospace; min-height:16px; text-align:center; max-width:94vw; word-break:break-all; }
+  #moves { margin-top:8px; font-size:12.5px; color:#d8c096; max-width:560px; text-align:center; line-height:1.8;
+    padding:8px 14px; border-radius:10px; background:rgba(43,29,18,.45); }
+  #moves:empty { display:none; }
+  @media (prefers-reduced-motion: reduce) { .dot,.dot.cap{animation:none} .piece{transition:none} }
 </style>
 </head>
 <body>
