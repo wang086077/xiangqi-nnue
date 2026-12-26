@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>中国象棋 NNUE v43 · 在线对弈</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "PingFang SC","Microsoft YaHei",sans-serif; background: linear-gradient(160deg,#1a120b,#2b1d12 55%,#1a120b); color:#f3e5cf; min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:16px 10px 28px; }
+  h1 { font-size:22px; letter-spacing:2px; margin:4px 0 2px; }
+  .sub { font-size:12.5px; color:#c9a86a; margin-bottom:12px; text-align:center; line-height:1.6; }
+  .sub a { color:#e8c884; }
+  #status { font-size:15px; min-height:24px; margin-bottom:8px; font-weight:600; }
+  #board-wrap { position:relative; width:min(94vw,540px); aspect-ratio: 9/10; background:linear-gradient(145deg,#e8c184,#deb06f); border-radius:10px; box-shadow:0 14px 44px rgba(0,0,0,.55), inset 0 0 0 3px #8a5a24; padding:4.5%; }
+  #board { position:relative; width:100%; height:100%; }
+  #board svg { position:absolute; inset:0; width:100%; height:100%; }
+  .piece { position:absolute; width:10.2%; aspect-ratio:1; transform:translate(-50%,-50%); border-radius:50%;
+    background:radial-gradient(circle at 35% 30%,#fff6e0,#f0d49a 70%,#dfba76);
+    border:2px solid #8a5a24; box-shadow:0 3px 6px rgba(0,0,0,.4), inset 0 0 0 2px rgba(138,90,36,.35);
+    display:flex; align-items:center; justify-content:center; font-weight:700; cursor:pointer; user-select:none; z-index:2;
+    font-size:clamp(17px,5.2vw,30px); font-family:"STKaiti","KaiTi","PingFang SC",serif; }
+  .piece.red { color:#b91c1c; } .piece.black { color:#1f2937; }
+  .piece.sel { outline:3px solid #2563eb; outline-offset:1px; z-index:3; }
+  .piece.last { outline:3px solid rgba(22,163,74,.75); outline-offset:1px; }
+  .dot { position:absolute; width:3.4%; aspect-ratio:1; transform:translate(-50%,-50%); border-radius:50%; background:rgba(37,99,235,.75); z-index:1; pointer-events:none; }
+  .dot.cap { width:10.6%; background:transparent; border:3px solid rgba(220,38,38,.8); }
+  .controls { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; margin-top:14px; max-width:560px; }
+  button, select { font-size:14px; padding:8px 16px; border-radius:8px; border:1px solid #8a5a24; background:#3a2716; color:#f3e5cf; cursor:pointer; }
+  button:hover:not(:disabled), select:hover { background:#4d341d; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  #info { margin-top:10px; font-size:12px; color:#b99c6e; font-family:ui-monospace,monospace; min-height:16px; text-align:center; max-width:94vw; word-break:break-all; }
+  #moves { margin-top:6px; font-size:12.5px; color:#d8c096; max-width:560px; text-align:center; line-height:1.7; }
+</style>
+</head>
+<body>
+<h1>中国象棋 · NNUE v43</h1>
+<div class="sub">冠军引擎 v43（HalfKAv2 512×4）浏览器内运行，权重随页面加载，纯本地思考<br>
+战绩：vs v42 <b>+164.8 Elo</b> · vs v39 <b>+140.4 Elo</b>（120 局/场，50ms/步） ·
+<a href="https://github.com/wang086077/xiangqi-nnue" target="_blank" rel="noopener">GitHub 仓库</a></div>
+<div id="status">正在加载引擎与权重（约 5MB）…</div>
+<div id="board-wrap"><div id="board"></div></div>
+<div class="controls">
+  <button id="btn-new">重开</button>
+  <button id="btn-undo">悔棋</button>
+  <button id="btn-flip">换边（执黑）</button>
+  <label>难度
+    <select id="sel-time">
+      <option value="200">入门 0.2秒</option>
+      <option value="500">简单 0.5秒</option>
+      <option value="1000" selected>正常 1秒</option>
+      <option value="3000">困难 3秒</option>
+      <option value="8000">大师 8秒</option>
+    </select>
+  </label>
+</div>
+<div id="info"></div>
+<div id="moves"></div>
+
+<script>
+'use strict';
+// ---- 棋盘模型: board[row][col], row0=黑方底线(上), col0=左(a列); 大写=红, 小写=黑
+const INIT = [
+  'rnbakabnr','.........', '.c.....c.','p.p.p.p.p','.........',
+  '.........', 'P.P.P.P.P','.C.....C.','.........','RNBAKABNR'
+];
+const GLYPH = {K:'帅',A:'仕',B:'相',N:'傌',R:'俥',C:'炮',P:'兵',k:'将',a:'士',b:'象',n:'馬',r:'車',c:'炮',p:'卒'};
+let board, turn, history, selected, legalCache, humanRed, gameOver, thinking, engineReady, lastMove;
+const worker = new Worker('worker.js');
+const $ = id => document.getElementById(id);
+const inB = (r,c)=>r>=0&&r<10&&c>=0&&c<9;
+const isRed = p=>p>='A'&&p<='Z';
+const sideOf = p=>isRed(p)?'r':'b';
+const ucci = (r,c)=>'abcdefghi'[c]+(9-r);
+const fromUcci = s=>[9-(+s[1]), 'abcdefghi'.indexOf(s[0])];
+
+function reset(keepSide){
+  board = INIT.map(row=>row.split(''));
+  turn='r'; history=[]; selected=null; legalCache=[]; gameOver=false; thinking=false; lastMove=null;
+  if(!keepSide) humanRed=true;
+  worker.postMessage({type:'newgame'});
+  render(); updateStatus();
+  maybeEngine();
+}
+function pseudoMoves(r,c,bd){
+  const p=bd[r][c], red=isRed(p), t=p.toUpperCase(), res=[];
+  const add=(tr,tc)=>{ if(!inB(tr,tc))return false; const q=bd[tr][tc];
+    if(q==='.'){res.push([tr,tc]);return true;} if(sideOf(q)!==sideOf(p))res.push([tr,tc]); return false; };
+  if(t==='R'){ for(const[dr,dc]of[[1,0],[-1,0],[0,1],[0,-1]]){let tr=r+dr,tc=c+dc;while(add(tr,tc)){tr+=dr;tc+=dc;}} }
+  else if(t==='C'){ for(const[dr,dc]of[[1,0],[-1,0],[0,1],[0,-1]]){let tr=r+dr,tc=c+dc,jumped=false;
+    while(inB(tr,tc)){const q=bd[tr][tc];
+      if(!jumped){ if(q==='.')res.push([tr,tc]); else jumped=true; }
+      else if(q!=='.'){ if(sideOf(q)!==sideOf(p))res.push([tr,tc]); break; }
+      tr+=dr;tc+=dc;}} }
+  else if(t==='N'){ for(const[dr,dc,lr,lc]of[[-2,-1,-1,0],[-2,1,-1,0],[2,-1,1,0],[2,1,1,0],[-1,-2,0,-1],[1,-2,0,-1],[-1,2,0,1],[1,2,0,1]])
+    if(inB(r+lr,c+lc)&&bd[r+lr][c+lc]==='.')add(r+dr,c+dc); }
+  else if(t==='B'){ for(const[dr,dc]of[[-2,-2],[-2,2],[2,-2],[2,2]]){const tr=r+dr,tc=c+dc;
+    if(red?tr<5:tr>4)continue; if(inB(tr,tc)&&bd[r+dr/2][c+dc/2]==='.')add(tr,tc);} }
+  else if(t==='A'){ for(const[dr,dc]of[[-1,-1],[-1,1],[1,-1],[1,1]]){const tr=r+dr,tc=c+dc;
+    if(tc<3||tc>5)continue; if(red?(tr<7):(tr>2))continue; add(tr,tc);} }
+  else if(t==='K'){ for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){const tr=r+dr,tc=c+dc;
+      if(tc<3||tc>5)continue; if(red?(tr<7):(tr>2))continue; add(tr,tc);}
+    // 飞将
+    const dir=red?-1:1; let tr=r+dir;
+    while(inB(tr,c)){const q=bd[tr][c]; if(q!=='.'){ if(q.toUpperCase()==='K'&&sideOf(q)!==sideOf(p))res.push([tr,c]); break;} tr+=dir;} }
+  else if(t==='P'){ const fwd=red?-1:1; add(r+fwd,c);
+    if(red?r<=4:r>=5){add(r,c-1);add(r,c+1);} }
+  return res;
+}
+function findKing(bd,red){ const k=red?'K':'k';
+  for(let r=0;r<10;r++)for(let c=0;c<9;c++)if(bd[r][c]===k)return[r,c]; return null; }
+function inCheck(bd,red){ const k=findKing(bd,red); if(!k)return true;
+  for(let r=0;r<10;r++)for(let c=0;c<9;c++){const p=bd[r][c];
+    if(p!=='.'&&isRed(p)!==red&&pseudoMoves(r,c,bd).some(([tr,tc])=>tr===k[0]&&tc===k[1]))return true;}
+  return false; }
+function legalMoves(r,c,bd){
+  const p=bd[r][c]; if(p==='.')return[];
+  return pseudoMoves(r,c,bd).filter(([tr,tc])=>{
+    const nb=bd.map(row=>row.slice()); nb[tr][tc]=p; nb[r][c]='.';
+    return !inCheck(nb,isRed(p)); });
+}
+function anyLegal(bd,red){
+  for(let r=0;r<10;r++)for(let c=0;c<9;c++){const p=bd[r][c];
+    if(p!=='.'&&isRed(p)===red&&legalMoves(r,c,bd).length)return true;}
+  return false; }
+
+function render(){
+  const el=$('board'); el.innerHTML='';
+  const NS='http://www.w3.org/2000/svg';
+  const svg=document.createElementNS(NS,'svg');
+  svg.setAttribute('viewBox','0 0 800 900'); svg.setAttribute('preserveAspectRatio','none');
+  const line=(x1,y1,x2,y2,w)=>{const l=document.createElementNS(NS,'line');
+    l.setAttribute('x1',x1);l.setAttribute('y1',y1);l.setAttribute('x2',x2);l.setAttribute('y2',y2);
+    l.setAttribute('stroke','#7c4a16');l.setAttribute('stroke-width',w||2);svg.appendChild(l);};
+  for(let c=0;c<9;c++){ line(c*100,0,c*100,400); line(c*100,500,c*100,900); }
+  line(0,0,0,900,3); line(800,0,800,900,3);
+  for(let r=0;r<10;r++) line(0,r*100,800,r*100, r===0||r===9?3:2);
+  line(300,0,500,200); line(500,0,300,200); line(300,700,500,900); line(500,700,300,900);
+  const txt=(x,y,s)=>{const t=document.createElementNS(NS,'text');
+    t.setAttribute('x',x);t.setAttribute('y',y);t.setAttribute('text-anchor','middle');
+    t.setAttribute('font-size','44');t.setAttribute('fill','#7c4a16');
+    t.setAttribute('font-family','STKaiti,KaiTi,serif');t.textContent=s;svg.appendChild(t);};
+  txt(200,468,'楚 河'); txt(600,468,'漢 界');
+  el.appendChild(svg);
+  const flip=!humanRed;
+  const pos=(r,c)=>{ const rr=flip?9-r:r, cc=flip?8-c:c; return [cc/8*100, rr/9*100]; };
+  for(const[tr,tc]of legalCache){ const d=document.createElement('div');
+    d.className='dot'+(board[tr][tc]!=='.'?' cap':'');
+    const[x,y]=pos(tr,tc); d.style.left=x+'%'; d.style.top=y+'%'; el.appendChild(d); }
+  for(let r=0;r<10;r++)for(let c=0;c<9;c++){ const p=board[r][c]; if(p==='.')continue;
+    const d=document.createElement('div');
+    d.className='piece '+(isRed(p)?'red':'black')
+      +(selected&&selected[0]===r&&selected[1]===c?' sel':'')
+      +(lastMove&&((lastMove[0]===r&&lastMove[1]===c)||(lastMove[2]===r&&lastMove[3]===c))?' last':'');
+    d.textContent=GLYPH[p];
+    const[x,y]=pos(r,c); d.style.left=x+'%'; d.style.top=y+'%';
+    d.onclick=()=>onSquare(r,c);
+    el.appendChild(d); }
+  // 空点点击层
+  for(let r=0;r<10;r++)for(let c=0;c<9;c++){ if(board[r][c]!=='.')continue;
+    const d=document.createElement('div');
+    d.style.cssText='position:absolute;width:10%;aspect-ratio:1;transform:translate(-50%,-50%);cursor:pointer;z-index:1';
+    const[x,y]=pos(r,c); d.style.left=x+'%'; d.style.top=y+'%';
+    d.onclick=()=>onSquare(r,c); el.appendChild(d); }
+  $('moves').textContent = history.length
+    ? history.map((m,i)=>(i%2===0?((i/2+1)+'. '):'')+m).join('  ') : '';
+}
+function updateStatus(msg){
+  if(msg){$('status').textContent=msg;return;}
+  if(!engineReady){$('status').textContent='正在加载引擎与权重（约 5MB）…';return;}
+  if(gameOver)return;
+  const humanTurn=(turn==='r')===humanRed;
+  $('status').textContent = thinking ? '引擎思考中…'
+    : humanTurn ? ('轮到你走（执'+(humanRed?'红':'黑')+'）'+(inCheck(board,turn==='r')?'，将军！':''))
+    : '轮到引擎走';
+}
+function onSquare(r,c){
+  if(gameOver||thinking||!engineReady)return;
+  if((turn==='r')!==humanRed)return;
+  const p=board[r][c];
+  if(selected&&legalCache.some(([tr,tc])=>tr===r&&tc===c)){
+    doMove(selected[0],selected[1],r,c); selected=null; legalCache=[]; render(); afterMove(); return; }
+  if(p!=='.'&&isRed(p)===(turn==='r')){ selected=[r,c]; legalCache=legalMoves(r,c,board); }
+  else { selected=null; legalCache=[]; }
+  render();
+}
+function doMove(fr,fc,tr,tc){
+  board[tr][tc]=board[fr][fc]; board[fr][fc]='.';
+  history.push(ucci(fr,fc)+ucci(tr,tc));
+  lastMove=[fr,fc,tr,tc]; turn=turn==='r'?'b':'r';
+}
+function afterMove(){
+  const red=turn==='r';
+  if(!anyLegal(board,red)){
+    gameOver=true; render();
+    const humanWon=(red!==humanRed);
+    $('status').textContent=(inCheck(board,red)?'绝杀！':'困毙！')+(humanWon?'你赢了 🎉':'引擎获胜');
+    return; }
+  render(); updateStatus(); maybeEngine();
+}
+function maybeEngine(){
+  if(gameOver||!engineReady)return;
+  if((turn==='r')===humanRed)return;
+  thinking=true; updateStatus();
+  worker.postMessage({type:'go',moves:history.slice(),movetime:+$('sel-time').value});
+}
+worker.onmessage=e=>{
+  const d=e.data;
+  if(d.type==='ready'){ engineReady=true; updateStatus(); maybeEngine(); }
+  else if(d.type==='bestmove'){
+    thinking=false;
+    if(d.info){ const m=d.info.match(/depth (\d+).*score cp (-?\d+).*nps (\d+)/);
+      if(m)$('info').textContent='引擎深度 '+m[1]+' · 评分 '+(+m[2]/100).toFixed(2)+'（引擎视角）· '+(+m[3]/1000).toFixed(0)+'k NPS'; }
+    if(!d.move||d.move==='0000'){ gameOver=true; $('status').textContent='引擎无棋可走，你赢了 🎉'; return; }
+    const[fr,fc]=fromUcci(d.move.slice(0,2)),[tr,tc]=fromUcci(d.move.slice(2,4));
+    doMove(fr,fc,tr,tc); afterMove();
+  }
+  else if(d.type==='error'){ thinking=false; $('status').textContent='出错：'+d.message; }
+};
+$('btn-new').onclick=()=>reset(true);
+$('btn-flip').onclick=()=>{ humanRed=!humanRed;
+  $('btn-flip').textContent=humanRed?'换边（执黑）':'换边（执红）'; reset(true); };
+$('btn-undo').onclick=()=>{
+  if(thinking||!history.length)return;
+  const steps=((turn==='r')===humanRed)?Math.min(2,history.length):1;
+  const keep=history.slice(0,history.length-steps);
+  board=INIT.map(row=>row.split('')); turn='r'; history=[]; gameOver=false; selected=null; legalCache=[]; lastMove=null;
+  for(const m of keep){const[fr,fc]=fromUcci(m.slice(0,2)),[tr,tc]=fromUcci(m.slice(2,4));doMove(fr,fc,tr,tc);}
+  worker.postMessage({type:'newgame'});
+  render(); updateStatus(); maybeEngine();
+};
+reset(false);
+</script>
+</body>
+</html>
